@@ -358,6 +358,9 @@ async function runFilePipeline(
         deadlineAt: deadlineAt - IMAGE_PASS_RESERVE_MS,
       });
     }
+    if (isOfficeStoragePath(storagePath)) {
+      await stampMediaExtracted(documentId);
+    }
 
     await supabase
       .from("kb_documents")
@@ -398,4 +401,119 @@ async function runFilePipeline(
       .eq("id", documentId);
     throw err;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Backfill: picture pass for Office files uploaded before it existed
+// ---------------------------------------------------------------------------
+
+// Storage objects keep the upload's lowercase extension (storagePaths.ts).
+const OFFICE_EXTENSIONS = ["docx", "docm", "pptx", "pptm", "xlsx", "xlsm"];
+
+function isOfficeStoragePath(path: string): boolean {
+  const ext = /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase();
+  return !!ext && OFFICE_EXTENSIONS.includes(ext);
+}
+
+// Marks the picture pass as done (kb_documents.media_extracted_at).
+// Best-effort: before the migration has run the column is missing, and
+// the upload must not fail over a bookkeeping write.
+async function stampMediaExtracted(documentId: string): Promise<void> {
+  const { error } = await getSupabaseServerClient()
+    .from("kb_documents")
+    .update({ media_extracted_at: new Date().toISOString() })
+    .eq("id", documentId);
+  if (error) console.warn("media_extracted_at stamp failed:", error.message);
+}
+
+// A picture pass is a handful of parallel vision calls plus one embedding
+// call; don't start one with less than this left in the sweep.
+const BACKFILL_RESERVE_MS = 120_000;
+
+/**
+ * Runs the embedded-picture pass on ready Office files that never had it
+ * (media_extracted_at is null). Only the pictures are (re)built: the
+ * document keeps its text chunks and its 'ready' status, so it stays
+ * searchable while this runs. Called from the ingest sweep after deploy
+ * until the backlog is empty; afterwards it is one cheap query per sweep.
+ */
+export async function backfillOfficeImages(opts: {
+  deadlineAt: number;
+  limit?: number;
+}): Promise<{ done: string[]; failed: string[]; skipped?: string }> {
+  const supabase = getSupabaseServerClient();
+  const result = { done: [] as string[], failed: [] as string[] };
+  const { data, error } = await supabase
+    .from("kb_documents")
+    .select("id, machine_id, storage_path, title")
+    .eq("source_type", "file")
+    .eq("status", "ready")
+    .is("media_extracted_at", null)
+    .not("storage_path", "is", null)
+    .or(OFFICE_EXTENSIONS.map((e) => `storage_path.ilike.%.${e}`).join(","))
+    .order("created_at", { ascending: true })
+    .limit(opts.limit ?? 3);
+  if (error) {
+    // Most likely the migration adding media_extracted_at hasn't run yet.
+    return { ...result, skipped: error.message };
+  }
+
+  for (const row of (data ?? []) as {
+    id: string;
+    machine_id: string;
+    storage_path: string;
+    title: string;
+  }[]) {
+    if (Date.now() >= opts.deadlineAt - BACKFILL_RESERVE_MS) break;
+    // Claim by stamping first, so overlapping sweeps never both caption
+    // the same file. A pass that then fails is not retried: its pictures
+    // are best-effort, like everywhere else, and a poison file must not
+    // burn vision calls every five minutes.
+    const { data: claimed } = await supabase
+      .from("kb_documents")
+      .update({ media_extracted_at: new Date().toISOString() })
+      .eq("id", row.id)
+      .is("media_extracted_at", null)
+      .select("id");
+    if (!claimed || claimed.length === 0) continue;
+    try {
+      const { data: blob, error: dlErr } = await supabase.storage
+        .from("kb-documents")
+        .download(row.storage_path);
+      if (dlErr || !blob) {
+        throw new Error(
+          `download from Storage failed: ${dlErr?.message ?? "object missing"}`,
+        );
+      }
+      const images = extractArchiveImages(
+        Buffer.from(await blob.arrayBuffer()),
+      );
+      if (images.length > 0) {
+        const { data: kb } = await supabase
+          .from("machine_kb")
+          .select("account_id")
+          .eq("machine_id", row.machine_id)
+          .maybeSingle();
+        // Rebuild from scratch so a file that already has some pictures
+        // (uploaded between the deploy and the migration) isn't doubled.
+        await wipeArchiveImages(row.id);
+        await attachArchiveImages({
+          documentId: row.id,
+          machineId: row.machine_id,
+          accountId: (kb as { account_id?: string } | null)?.account_id,
+          documentTitle: row.title,
+          images,
+          deadlineAt: opts.deadlineAt - 30_000,
+        });
+      }
+      result.done.push(row.id);
+    } catch (err) {
+      result.failed.push(row.id);
+      console.warn(
+        `office image backfill of ${row.id} failed:`,
+        err instanceof Error ? err.message : err,
+      );
+    }
+  }
+  return result;
 }

@@ -12,7 +12,7 @@
 // Authenticated by Vercel's cron secret: the platform sends
 // `Authorization: Bearer $CRON_SECRET` with every scheduled invocation.
 
-import { resumeQueuedFiles } from "@/lib/fileIngestion";
+import { backfillOfficeImages, resumeQueuedFiles } from "@/lib/fileIngestion";
 import { sweepStuckDocuments } from "@/lib/ingestion";
 
 export const runtime = "nodejs";
@@ -34,11 +34,19 @@ export async function GET(req: Request) {
   try {
     // Generic files queued for retry run alongside the PDF sweep, which
     // itself resumes several PDFs at once.
-    const [files, result] = await Promise.all([
+    const [files, officeImages, result] = await Promise.all([
       resumeQueuedFiles({
         deadlineAt: startedAt + SWEEP_BUDGET_MS,
         limit: 2,
       }),
+      // Picture pass for Office files uploaded before it existed. Isolated
+      // so a failure here can never stop the resume work beside it.
+      backfillOfficeImages({
+        deadlineAt: startedAt + SWEEP_BUDGET_MS,
+        limit: 3,
+      }).catch((err: unknown) => ({
+        error: err instanceof Error ? err.message : String(err),
+      })),
       sweepStuckDocuments({
         deadlineAt: startedAt + SWEEP_BUDGET_MS,
         limit: 12,
@@ -48,6 +56,7 @@ export async function GET(req: Request) {
       ok: true,
       ...result,
       files,
+      officeImages,
       ms: Date.now() - startedAt,
     });
   } catch (err) {
