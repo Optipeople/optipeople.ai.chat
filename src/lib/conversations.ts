@@ -72,6 +72,51 @@ export async function validateConversation(
   return !error && !!data;
 }
 
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export type OwnedConversation = {
+  id: string;
+  accountId: string;
+  machineId: string | null;
+};
+
+// For usage metering: a client-supplied conversation id is only trusted
+// when the conversation belongs to the caller. Since usage is now shown
+// per conversation, an unchecked id would let one caller put cost onto
+// someone else's conversation.
+//
+// Looser than validateConversation because the metering routes don't
+// know the chat scope. They know who the caller is and, sometimes, the
+// account and machine they are billed under; whatever is known has to
+// agree with the row. Returns the row's own account and machine so a
+// caller that knew less (a bearer user reading an answer aloud) can
+// attribute the usage fully. Null on any mismatch or error — the caller
+// meters without a conversation rather than failing.
+export async function resolveOwnedConversation(
+  conversationId: unknown,
+  caller: { userId: string; accountId: string | null; machineId: string | null },
+): Promise<OwnedConversation | null> {
+  if (typeof conversationId !== "string" || !UUID_RE.test(conversationId)) {
+    return null;
+  }
+  const supabase = getSupabaseServerClient();
+  const { data, error } = await supabase
+    .from("conversations")
+    .select("id, account_id, machine_id")
+    .eq("id", conversationId)
+    .eq("user_id", caller.userId)
+    .maybeSingle<{ id: string; account_id: string; machine_id: string | null }>();
+  if (error || !data) return null;
+  if (caller.accountId && data.account_id !== caller.accountId) return null;
+  // A fleet row has no machine and spans the account, so only a
+  // machine-scoped row has to match the caller's machine.
+  if (caller.machineId && data.machine_id && data.machine_id !== caller.machineId) {
+    return null;
+  }
+  return { id: data.id, accountId: data.account_id, machineId: data.machine_id };
+}
+
 // Returns the new row's id so the chat route can tie the turn's photos
 // to it (conversation_attachments.message_id).
 export async function appendUserMessage(

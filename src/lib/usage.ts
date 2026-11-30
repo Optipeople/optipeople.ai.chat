@@ -42,6 +42,9 @@ export type UsageAttribution = {
   machineId?: string | null;
   conversationId?: string | null;
   userId?: string | null;
+  // Browser-generated id of a realtime voice session; lets the persist
+  // route link the session's rows to its conversation once that exists.
+  voiceSessionId?: string | null;
 };
 
 export type UsageEvent = UsageAttribution & {
@@ -212,6 +215,7 @@ export async function recordUsage(event: UsageEvent): Promise<void> {
       machine_id: event.machineId ?? null,
       conversation_id: event.conversationId ?? null,
       user_id: event.userId ?? null,
+      voice_session_id: event.voiceSessionId ?? null,
       provider: event.provider,
       model: event.model,
       operation: event.operation,

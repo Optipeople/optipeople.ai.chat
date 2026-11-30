@@ -703,9 +703,9 @@
       "qrOperator": "QR operator",
       "cost": "Estimated cost",
       "credits": "Credits used",
-      "costHelp": "Estimated USD at current list prices, from the AI calls this conversation caused: chat, voice and learning from the conversation afterwards. Reading answers aloud is not yet attributed to a conversation.",
+      "costHelp": "Estimated USD at current list prices, from the AI calls tied to this conversation: chat, voice, reading answers aloud and learning from the conversation afterwards. Dictation counts on the account only, and voice and read-aloud from before 30 Nov 2026 are not tied to conversations.",
       "costHelpIncomplete": "Estimated USD at current list prices. Some of this conversation ran on models with no price on file and is excluded, so the real figure is higher.",
-      "creditsHelp": "Credits this conversation used from the account pool: chat, voice and learning from the conversation afterwards. Reading answers aloud is not yet attributed to a conversation.",
+      "creditsHelp": "Credits this conversation used from the account pool: chat, voice, reading answers aloud and learning from the conversation afterwards. Dictation counts on the account only.",
       "usageHeading": "AI usage",
       "creditsHelpIncomplete": "Credits this conversation used from the account pool. Part of its usage could not be priced and is excluded, so the real figure is higher.",
       "tokensHelp": "Every token the AI processed for this conversation: prompt tokens (including the prompt cache) in, generated tokens out."

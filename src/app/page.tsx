@@ -2180,6 +2180,7 @@ function ChatApp({
                   <MessageRow
                     key={i}
                     message={m}
+                    conversationId={conversationId}
                     locale={locale}
                     isStreaming={streaming && isLast}
                     sessionAction={sessionAction}
@@ -2694,6 +2695,7 @@ function ChatApp({
 
 function MessageRow({
   message,
+  conversationId,
   locale,
   isStreaming,
   sessionAction,
@@ -2703,6 +2705,7 @@ function MessageRow({
   onAsk,
 }: {
   message: Message;
+  conversationId: string | null;
   locale: string;
   isStreaming?: boolean;
   sessionAction?: { label: string; onClick: () => void };
@@ -2819,7 +2822,10 @@ function MessageRow({
       {errorCard}
       {!isStreaming && !message.error && (
         <div className="-mt-1 flex items-center gap-1">
-          <SpeakButton text={speakableText(message.content)} />
+          <SpeakButton
+            text={speakableText(message.content)}
+            conversationId={conversationId}
+          />
           <CopyButton text={copyableText(message.content)} />
           {onRegenerate && (
             <IconButton

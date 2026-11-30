@@ -10,6 +10,10 @@ import { Tooltip } from "@/components/ui/tooltip";
 
 type Props = {
   text: string;
+  // The conversation the answer belongs to, so its read-aloud cost shows
+  // on that conversation in the admin views. The server only uses it
+  // after confirming the conversation is the caller's own.
+  conversationId?: string | null;
   className?: string;
 };
 
@@ -18,7 +22,7 @@ type Props = {
 // play/pause on subsequent clicks. One <audio> element per button
 // instance — no global player state — so two messages playing at once
 // just don't happen because the user can only click one button.
-export function SpeakButton({ text, className }: Props) {
+export function SpeakButton({ text, conversationId, className }: Props) {
   const t = useTranslations("speakButton");
   const [state, setState] = useState<"idle" | "loading" | "playing" | "error">("idle");
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -54,7 +58,7 @@ export function SpeakButton({ text, className }: Props) {
       const res = await fetchWithAuth("/api/voice/speak", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text, conversationId: conversationId ?? null }),
       });
       if (!res.ok) throw new Error(`Speech failed (${res.status})`);
       const blob = await res.blob();

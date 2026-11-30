@@ -703,9 +703,9 @@
       "qrOperator": "QR-operatør",
       "cost": "Anslået pris",
       "credits": "Brugte credits",
-      "costHelp": "Anslået i USD efter gældende listepriser, ud fra de AI-kald samtalen udløste: chat, stemme og læring fra samtalen bagefter. Oplæsning af svar knyttes endnu ikke til en samtale.",
+      "costHelp": "Anslået i USD efter gældende listepriser, ud fra de AI-kald der er knyttet til samtalen: chat, stemme, oplæsning af svar og læring fra samtalen bagefter. Diktering tælles kun på kontoen, og stemme og oplæsning fra før 30. nov. 2026 er ikke knyttet til samtaler.",
       "costHelpIncomplete": "Anslået i USD efter gældende listepriser. Noget af samtalen kørte på modeller uden registreret pris og er udeladt, så det reelle beløb er højere.",
-      "creditsHelp": "Credits samtalen har brugt af kontoens pulje: chat, stemme og læring fra samtalen bagefter. Oplæsning af svar knyttes endnu ikke til en samtale.",
+      "creditsHelp": "Credits samtalen har brugt af kontoens pulje: chat, stemme, oplæsning af svar og læring fra samtalen bagefter. Diktering tælles kun på kontoen.",
       "usageHeading": "AI-forbrug",
       "creditsHelpIncomplete": "Credits samtalen har brugt af kontoens pulje. En del af forbruget kunne ikke prissættes og er udeladt, så det reelle tal er højere.",
       "tokensHelp": "Alle tokens AI’en har behandlet for samtalen: prompt-tokens (inkl. prompt-cache) ind, genererede tokens ud."

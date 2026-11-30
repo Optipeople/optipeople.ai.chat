@@ -19,9 +19,19 @@
 // its own bill. TOKEN_CAP_PER_REPORT then stops a bug or a hand-rolled
 // request from writing an absurd number into what is now an invoicing
 // basis. The model name is chosen here, never accepted from the client,
-// so nothing can steer a row onto a cheaper price entry.
+// so nothing can steer a row onto a cheaper price entry. A reported
+// conversationId is kept only when the conversation is the caller's own
+// (resolveOwnedConversation); otherwise the row is metered without one,
+// so nobody can put voice cost onto another operator's conversation.
+// The live voice client has no conversation yet, so it sends a
+// voiceSessionId instead, which /api/voice/realtime/persist resolves to
+// the conversation (only for the same user's rows) when the session ends.
 
 import { AuthError, resolveCurrentUser } from "@/lib/auth";
+import {
+  resolveOwnedConversation,
+  type OwnedConversation,
+} from "@/lib/conversations";
 import { readQrTokenFromRequest, resolveQrToken } from "@/lib/qrAuth";
 import {
   accountIdForMachine,
@@ -64,7 +74,11 @@ type Report = {
   kind?: unknown;
   usage?: unknown;
   conversationId?: unknown;
+  voiceSessionId?: unknown;
 };
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type Body = {
   machineId?: unknown;
@@ -93,6 +107,7 @@ export async function POST(req: Request) {
   // then checked against the machine's real owner.
   let accountId: string | null = null;
   let machineId: string | null = null;
+  let userId: string;
 
   const qrToken = readQrTokenFromRequest(req, body);
   if (qrToken) {
@@ -102,10 +117,13 @@ export async function POST(req: Request) {
     }
     accountId = session.accountId;
     machineId = session.machineId;
+    userId = session.userId;
   } else {
     let userAccountId: string | null;
     try {
-      userAccountId = (await resolveCurrentUser(req)).accountId;
+      const user = await resolveCurrentUser(req);
+      userAccountId = user.accountId;
+      userId = user.userId;
     } catch (err) {
       if (err instanceof AuthError) return err.toResponse();
       throw err;
@@ -142,6 +160,23 @@ export async function POST(req: Request) {
     return Response.json({ error: "Too many reports" }, { status: 413 });
   }
 
+  // One ownership lookup per distinct id; a session reports many turns
+  // against the same conversation.
+  const owned = new Map<string, Promise<OwnedConversation | null>>();
+  const conversationFor = (id: unknown): Promise<OwnedConversation | null> => {
+    if (typeof id !== "string") return Promise.resolve(null);
+    let p = owned.get(id);
+    if (!p) {
+      p = resolveOwnedConversation(id, {
+        userId,
+        accountId,
+        machineId,
+      }).catch(() => null);
+      owned.set(id, p);
+    }
+    return p;
+  };
+
   let recorded = 0;
   for (const raw of reportsRaw as Report[]) {
     if (!raw || typeof raw !== "object") continue;
@@ -150,6 +185,7 @@ export async function POST(req: Request) {
 
     const { model, operation } = KINDS[raw.kind];
     const slices = splitRealtimeUsage(raw.usage as RealtimeUsageLike);
+    const conversation = await conversationFor(raw.conversationId);
 
     for (const slice of slices) {
       // Best-effort, like every other recordUsage call site: metering
@@ -157,8 +193,13 @@ export async function POST(req: Request) {
       await recordUsage({
         accountId,
         machineId,
-        conversationId:
-          typeof raw.conversationId === "string" ? raw.conversationId : null,
+        conversationId: conversation?.id ?? null,
+        userId,
+        voiceSessionId:
+          typeof raw.voiceSessionId === "string" &&
+          UUID_RE.test(raw.voiceSessionId)
+            ? raw.voiceSessionId
+            : null,
         provider: "openai",
         model: `${model()}:${slice.modality}`,
         operation,

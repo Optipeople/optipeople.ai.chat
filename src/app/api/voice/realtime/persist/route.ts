@@ -1,4 +1,10 @@
-import { AuthError, resolveCurrentUser } from "@/lib/auth";
+import {
+  AuthError,
+  assertOperatorAccountAccess,
+  resolveCurrentUser,
+  resolveMachineAccountId,
+  type CurrentUserDetails,
+} from "@/lib/auth";
 import {
   appendAssistantTurn,
   appendToolMessage,
@@ -6,6 +12,7 @@ import {
   createConversation,
 } from "@/lib/conversations";
 import { readQrTokenFromRequest, resolveQrToken } from "@/lib/qrAuth";
+import { getSupabaseServerClient } from "@/lib/supabase";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,7 +37,33 @@ type PersistRequest = {
   accountId?: string | null;
   qrToken?: string | null;
   turns?: Turn[];
+  // Browser-generated id the session's usage reports were tagged with.
+  voiceSessionId?: string | null;
 };
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// The session's usage is reported while it runs, before this
+// conversation exists, so those rows land with no conversation_id. Once
+// the row is created they are linked here by the session id the browser
+// tagged them with, so voice cost shows on the conversation in the admin
+// views. Restricted to the caller's own rows not yet tied to a
+// conversation: a made-up or reused session id can only move the
+// caller's own unattributed voice usage.
+async function linkSessionUsage(args: {
+  conversationId: string;
+  userId: string;
+  voiceSessionId: string;
+}): Promise<void> {
+  const { error } = await getSupabaseServerClient()
+    .from("usage_events")
+    .update({ conversation_id: args.conversationId })
+    .eq("voice_session_id", args.voiceSessionId)
+    .eq("user_id", args.userId)
+    .is("conversation_id", null);
+  if (error) throw new Error(error.message);
+}
 
 export async function POST(req: Request) {
   let body: PersistRequest;
@@ -42,12 +75,14 @@ export async function POST(req: Request) {
 
   const hasBearer = !!req.headers.get("authorization");
   let user: { userId: string; email: string | null; name: string | null };
+  let bearerUser: CurrentUserDetails | null = null;
   let resolvedMachineId = body.machineId ?? null;
   let resolvedAccountId = body.accountId ?? null;
 
   if (hasBearer) {
     try {
       const u = await resolveCurrentUser(req);
+      bearerUser = u;
       user = { userId: u.userId, email: u.email, name: u.name };
     } catch (err) {
       if (err instanceof AuthError) return err.toResponse();
@@ -76,6 +111,25 @@ export async function POST(req: Request) {
       { error: "machineId and accountId required" },
       { status: 400 },
     );
+  }
+
+  // Tenant isolation for bearer callers, as in /api/chat: the body names
+  // the account and machine, and a portal token proves who the caller
+  // is, not that they belong there. QR sessions pinned both ids above.
+  if (bearerUser) {
+    try {
+      assertOperatorAccountAccess(bearerUser, resolvedAccountId);
+      const machineAccountId = await resolveMachineAccountId(resolvedMachineId);
+      if (!machineAccountId) {
+        return Response.json({ error: "Machine not found" }, { status: 404 });
+      }
+      if (machineAccountId !== resolvedAccountId) {
+        throw new AuthError(403, "Not authorised for this machine");
+      }
+    } catch (err) {
+      if (err instanceof AuthError) return err.toResponse();
+      throw err;
+    }
   }
 
   const turns = Array.isArray(body.turns) ? body.turns : [];
@@ -117,6 +171,21 @@ export async function POST(req: Request) {
     } catch (err) {
       console.error("voice persist: turn write failed:", err);
     }
+  }
+
+  if (
+    typeof body.voiceSessionId === "string" &&
+    UUID_RE.test(body.voiceSessionId)
+  ) {
+    // Best effort: an unlinked session still counts on the account, it
+    // just doesn't show on the conversation.
+    await linkSessionUsage({
+      conversationId,
+      userId: user.userId,
+      voiceSessionId: body.voiceSessionId,
+    }).catch((err: unknown) => {
+      console.error("voice persist: usage link failed:", err);
+    });
   }
 
   return Response.json({ ok: true, conversationId });

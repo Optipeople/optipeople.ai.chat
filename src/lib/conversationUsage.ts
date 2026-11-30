@@ -1,9 +1,12 @@
 // AI usage per conversation: the level below the account usage panel.
 //
 // The usage_events rows a conversation causes carry its conversation_id:
-// chat turns, voice, transcription and the post-conversation distill.
-// Read-aloud (/api/voice/speak) does not yet — it never learns which
-// conversation the answer came from — so it is missing here.
+// chat turns, read-aloud, the post-conversation distill, and voice and
+// transcription (linked by voice_session_id when the session's transcript
+// is persisted — see linkSessionUsage in
+// src/app/api/voice/realtime/persist/route.ts). Dictation is not tied to
+// a conversation, and usage from before 2026-11-30 has no read-aloud or
+// voice attribution.
 //
 // This sums them per conversation, grouped by operation + model so each
 // group can be priced through src/lib/pricing.ts exactly like the

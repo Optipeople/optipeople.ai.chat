@@ -65,6 +65,9 @@ type SessionInfo = {
 type UsageReport = {
   kind: "realtime" | "transcription";
   usage: unknown;
+  // Stamped at queue time so a batch flushed after the session ended
+  // still carries the right id.
+  voiceSessionId: string | null;
 };
 
 // Events arrive in bursts (a response finishing and its transcription
@@ -87,6 +90,10 @@ export function useRealtimeVoice({ machineId, accountId, onError }: Options) {
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const sessionRef = useRef<SessionInfo | null>(null);
   const turnsRef = useRef<PersistTurn[]>([]);
+  // Per-session id sent with every usage report and with the persist
+  // call, so the server can tie the session's usage rows to the
+  // conversation that persist creates.
+  const voiceSessionIdRef = useRef<string | null>(null);
   // Tracks pending assistant text per response_id so streaming deltas
   // accumulate into a single transcript turn.
   const assistantBufRef = useRef<Map<string, string>>(new Map());
@@ -132,7 +139,11 @@ export function useRealtimeVoice({ machineId, accountId, onError }: Options) {
   const queueUsage = useCallback(
     (kind: UsageReport["kind"], usage: unknown) => {
       if (!usage || typeof usage !== "object") return;
-      usageQueueRef.current.push({ kind, usage });
+      usageQueueRef.current.push({
+        kind,
+        usage,
+        voiceSessionId: voiceSessionIdRef.current,
+      });
       if (usageTimerRef.current) return;
       usageTimerRef.current = setTimeout(() => {
         usageTimerRef.current = null;
@@ -485,6 +496,7 @@ export function useRealtimeVoice({ machineId, accountId, onError }: Options) {
     setState("connecting");
     setTranscript([]);
     turnsRef.current = [];
+    voiceSessionIdRef.current = crypto.randomUUID();
 
     let session: SessionInfo;
     try {
@@ -578,6 +590,7 @@ export function useRealtimeVoice({ machineId, accountId, onError }: Options) {
     if (state === "idle") return;
     setState("ending");
     const turns = turnsRef.current.slice();
+    const voiceSessionId = voiceSessionIdRef.current;
     cleanup();
     setState("idle");
 
@@ -594,7 +607,12 @@ export function useRealtimeVoice({ machineId, accountId, onError }: Options) {
         await fetchWithAuth("/api/voice/realtime/persist", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ machineId, accountId, turns }),
+          body: JSON.stringify({
+            machineId,
+            accountId,
+            turns,
+            voiceSessionId,
+          }),
         });
       } catch (err) {
         console.warn("voice persist failed:", err);
